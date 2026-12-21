@@ -1,0 +1,9 @@
+bin/
+obj/
+publish/
+.vs/
+*.user
+settings.json
+settings.json.*
+errors.log
+errors.log.old
