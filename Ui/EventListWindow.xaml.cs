@@ -14,16 +14,20 @@ public partial class EventListWindow : PopupWindow
         : base(calendars, palette, anchor)
     {
         this.InitializeComponent();
-        this.Reload();
     }
 
-    protected override void Reload()
+    protected override async Task ReloadAsync()
     {
         var now = DateTime.Now;
+        var load = this.BeginLoad();
+        var all = await this.Calendars.GetEntriesAsync(now.Date, now.Date.AddDays(DayCount), TimeZoneInfo.Local);
+        if (!this.IsCurrent(load))
+        {
+            return;
+        }
 
         // Закончившиеся события здесь только мешали бы, их видно в календаре.
-        var entries = this.Calendars.GetEntries(now.Date, now.Date.AddDays(DayCount), TimeZoneInfo.Local)
-            .Where(item => item.Entry.IsAllDay || item.Entry.End > now || item.Entry.Start >= now).ToList();
+        var entries = all.Where(item => item.Entry.IsAllDay || item.Entry.End > now || item.Entry.Start >= now).ToList();
         this.Events.Children.Clear();
         this.AddProblems(this.Events);
         for (var i = 0; i < DayCount; i++)

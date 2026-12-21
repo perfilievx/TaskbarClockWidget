@@ -2,9 +2,10 @@
 
 public sealed class Zone
 {
-    public string Id { get; init; } = "";
+    // Файл настроек могли править вручную: null вместо текста не должен ронять программу.
+    public string Id { get; init => field = value ?? ""; } = "";
 
-    public string Name { get; init; } = "";
+    public string Name { get; init => field = value ?? ""; } = "";
 
     public bool IsShown { get; set; } = true;
 

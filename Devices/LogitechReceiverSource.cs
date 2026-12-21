@@ -34,9 +34,12 @@ public sealed partial class LogitechReceiverSource : IDeviceSource
 
             for (byte slot = 1; slot <= 6; slot++)
             {
-                if (await this.ReadSlotAsync(channel, slot, $"{group.Key}/{slot}") is { } device)
+                // Номер по порту и слоту менялся, стоило переставить приёмник; серийный номер — постоянный.
+                var portId = $"{group.Key}/{slot}";
+                var serial = await ReadSerialAsync(channel, slot);
+                if (await this.ReadSlotAsync(channel, slot, serial == null ? portId : $"logitech-{serial}") is { } device)
                 {
-                    result.Add(device);
+                    result.Add(serial == null ? device : device with { OldId = portId });
                 }
             }
         }
@@ -101,6 +104,14 @@ public sealed partial class LogitechReceiverSource : IDeviceSource
 
         var type = (await channel.AskAsync(slot, feature, 0x2A)).Data;
         return (name.Length > 0 ? name.ToString() : null, type?[4] switch { 0 => DeviceKind.Keyboard, 3 or 5 => DeviceKind.Mouse, _ => DeviceKind.Other });
+    }
+
+    /// <summary>Серийный номер устройства из памяти приёмника: отдаётся, даже когда устройство спит.</summary>
+    /// <returns>null — слот пуст или приёмник номер не отдаёт.</returns>
+    private static async Task<string?> ReadSerialAsync(HidppChannel channel, byte slot)
+    {
+        var info = (await channel.AskAsync(Receiver, 0x83, 0xB5, (byte)(0x30 + slot - 1))).Data;
+        return info is { Length: > 8 } && info.AsSpan(5, 4).ContainsAnyExcept((byte)0) ? Convert.ToHexString(info, 5, 4) : null;
     }
 
     private async Task<Device?> ReadSlotAsync(HidppChannel channel, byte slot, string id)

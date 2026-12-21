@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Threading;
 using TaskbarClockWidget.Calendars;
 using TaskbarClockWidget.Devices;
 using TaskbarClockWidget.Ui;
@@ -7,6 +8,8 @@ namespace TaskbarClockWidget;
 
 public static class Program
 {
+    private static readonly TimeSpan RetryTime = TimeSpan.FromSeconds(5);
+
     [STAThread]
     public static void Main()
     {
@@ -38,9 +41,26 @@ public static class Program
         // Плашка принадлежит панели задач: перезапустился проводник — Windows закрывает и её, открываем заново.
         void Open()
         {
-            var window = new WidgetWindow(monitor, calendars, settings, palette);
-            window.Closed += (_, _) => app.Dispatcher.BeginInvoke(Open);
-            window.Start();
+            WidgetWindow? window = null;
+            try
+            {
+                window = new WidgetWindow(monitor, calendars, settings, palette);
+                window.Start();
+                window.Closed += (_, _) => app.Dispatcher.BeginInvoke(Open);
+            }
+            catch (Exception e)
+            {
+                // Без окна программа работала бы невидимо, и выйти из неё было бы нечем — пробуем снова.
+                Log.Write("widget window", e);
+                window?.Discard();
+                var retry = new DispatcherTimer { Interval = RetryTime };
+                retry.Tick += (_, _) =>
+                {
+                    retry.Stop();
+                    Open();
+                };
+                retry.Start();
+            }
         }
 
         app.Startup += async (_, _) =>

@@ -25,9 +25,10 @@ public sealed class Settings
 
     public event Action? Changed;
 
-    public List<Zone> Zones { get; init; } = [];
+    // Файл могли править вручную: null вместо списка не должен ронять программу.
+    public List<Zone> Zones { get; init => field = value ?? []; } = [];
 
-    public List<CalendarSource> Calendars { get; init; } = [];
+    public List<CalendarSource> Calendars { get; init => field = value ?? []; } = [];
 
     /// <summary>Показывать плашку предстоящего события.</summary>
     public bool ShowNextEvent { get; set; } = true;
@@ -37,7 +38,7 @@ public sealed class Settings
     public Theme Theme { get; set; }
 
     /// <summary>Режим показа по устройству; нет в списке — показываем, когда на связи.</summary>
-    public Dictionary<string, DeviceMode> DeviceModes { get; init; } = [];
+    public Dictionary<string, DeviceMode> DeviceModes { get; init => field = value ?? []; } = [];
 
     /// <summary>Берёт самый новый файл, который читается.</summary>
     public static Settings Load(params string[] paths)
@@ -45,7 +46,8 @@ public sealed class Settings
         var existing = paths.Where(File.Exists).OrderByDescending(File.GetLastWriteTimeUtc);
         var loaded = existing.Select(TryReadOrKeep).FirstOrDefault(settings => settings != null) ?? new();
         loaded.paths = paths;
-        loaded.Zones.RemoveAll(zone => !TimeZoneInfo.TryFindSystemTimeZoneById(zone.Id, out _));
+        loaded.Zones.RemoveAll(zone => zone == null || !TimeZoneInfo.TryFindSystemTimeZoneById(zone.Id, out _));
+        loaded.Calendars.RemoveAll(source => source == null);
         if (loaded.Zones.Count == 0)
         {
             loaded.Zones.Add(new() { Id = TimeZoneInfo.Local.Id, Name = Zone.GetCity(TimeZoneInfo.Local) });
@@ -60,7 +62,11 @@ public sealed class Settings
     public void Save()
     {
         var json = JsonSerializer.Serialize(this, Options) + Environment.NewLine;
-        _ = this.paths.Any(path => TryWrite(path, json));
+        if (!this.paths.Any(path => TryWrite(path, json)))
+        {
+            Log.Write("settings save", new IOException($"Settings were not saved, no writable place among: {string.Join("; ", this.paths)}"));
+        }
+
         this.Changed?.Invoke();
     }
 

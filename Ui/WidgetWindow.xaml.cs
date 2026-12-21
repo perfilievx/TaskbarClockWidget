@@ -28,6 +28,7 @@ public partial class WidgetWindow : Window
     private IntPtr owner;
     private TaskbarEdge? edge;
     private bool isVertical;
+    private bool isDiscarded;
     private string rendered = "";
 
     public WidgetWindow(IDeviceMonitor monitor, ICalendarMonitor calendars, Settings settings, ThemePalette palette)
@@ -69,13 +70,20 @@ public partial class WidgetWindow : Window
         this.timer.Start();
     }
 
+    /// <summary>Закрыть окно, которое не удалось запустить: обычное закрытие плашке запрещено.</summary>
+    public void Discard()
+    {
+        this.isDiscarded = true;
+        this.Close();
+    }
+
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
         NativeWindow.MakeToolWindowNoActivate(this.Handle);
     }
 
-    protected override void OnClosing(CancelEventArgs e) => e.Cancel = true;
+    protected override void OnClosing(CancelEventArgs e) => e.Cancel = !this.isDiscarded;
 
     protected override void OnClosed(EventArgs e)
     {
@@ -100,6 +108,8 @@ public partial class WidgetWindow : Window
 
     private void Update()
     {
+        // После смены пояса Windows время событий и «сегодня» считались бы по старому до перезапуска.
+        LocalTimeZone.Refresh();
         this.palette.Update();
         var isVisible = this.taskbar.Update();
         if (isVisible && this.taskbar.Edge != this.edge)
@@ -121,7 +131,11 @@ public partial class WidgetWindow : Window
     private void ApplyLayout(TaskbarEdge edge)
     {
         // Окно и меню стояли у прежнего места панели.
-        this.popup?.Close();
+        if (this.popup is { IsOpen: true })
+        {
+            this.popup.Close();
+        }
+
         this.menu.Close();
 
         this.edge = edge;
@@ -321,7 +335,7 @@ public partial class WidgetWindow : Window
         where T : PopupWindow
     {
         // Плашка не становится активным окном, поэтому клик по ней сам открытое окно не закрывает.
-        if (this.popup is { IsVisible: true })
+        if (this.popup is { IsOpen: true })
         {
             var isSame = this.popup is T;
             this.popup.Close();
@@ -334,8 +348,7 @@ public partial class WidgetWindow : Window
         var (start, end) = (plate.PointToScreen(default), plate.PointToScreen(new Point(plate.ActualWidth, plate.ActualHeight)));
         var rect = new PixelRect { Left = (int)start.X, Top = (int)start.Y, Right = (int)end.X, Bottom = (int)end.Y };
         this.popup = create(new(this.taskbar.Edge, this.taskbar.Bounds, this.taskbar.Screen, rect));
-        this.popup.Show();
-        this.popup.Activate();
+        this.popup.Open();
         return true;
     }
 

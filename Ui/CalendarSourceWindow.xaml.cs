@@ -115,12 +115,14 @@ public partial class CalendarSourceWindow : Window
             }
 
             var feed = await this.monitor.LoadAsync(link!);
+
+            // Считаем в фоне: поток окна занимать нельзя.
+            var count = await Task.Run(() => feed.GetEntries(DateTime.Today, DateTime.Today.AddMonths(1), TimeZoneInfo.Local).Count);
             if (number != this.checkNumber)
             {
                 return;
             }
 
-            var count = feed.GetEntries(DateTime.Today, DateTime.Today.AddMonths(1), TimeZoneInfo.Local).Count;
             this.checkedLink = link;
             this.NameBox.Text = feed.Name != "" ? feed.Name : CalendarPage.IsYandex(link!) ? "Яндекс" : "";
             this.NamePanel.Visibility = Visibility.Visible;

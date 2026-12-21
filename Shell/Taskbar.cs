@@ -15,14 +15,29 @@ public sealed class Taskbar
     private const uint RootWindow = 2;
     private const int CloakedAttribute = 14;
     private const uint NearestMonitor = 2;
+    private const int MaxFailedReads = 3;
+    private const uint OwnerRelation = 4;
+    private const int ExtendedStyle = -20;
+    private const int ToolWindowStyle = 0x80;
+
+    private const int CalmReads = 3;
 
     private static readonly TimeSpan ButtonsPeriod = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// Чтение кнопок через UI Automation недешёвое и нагружает проводник. Если несколько чтений подряд дали одно и то же,
+    /// а окна программ и сама панель не менялись, читаем реже.
+    /// </summary>
+    private static readonly TimeSpan CalmButtonsPeriod = TimeSpan.FromSeconds(12);
     private static readonly TimeSpan SettleTime = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan CollisionTime = TimeSpan.FromSeconds(2);
 
     private List<PixelRect>? buttons;
     private DateTime buttonsReadAt;
     private bool isReadingButtons;
+    private int failedReads;
+    private int sameReads;
+    private (int Left, int Top, int Right, int Bottom, int Windows) seenState;
     private int? end;
     private DateTime settledAt;
 
@@ -101,6 +116,14 @@ public sealed class Taskbar
             return false;
         }
 
+        // Открылось или закрылось окно программы либо изменилась сама панель — кнопки могли сдвинуться: снова читаем их часто.
+        var state = (bounds.Left, bounds.Top, bounds.Right, bounds.Bottom, CountAppWindows());
+        if (state != this.seenState)
+        {
+            this.seenState = state;
+            this.sameReads = 0;
+        }
+
         this.ReadButtons();
         return this.buttons != null;
     }
@@ -127,6 +150,24 @@ public sealed class Taskbar
         }
 
         return this.end!.Value - length;
+    }
+
+    /// <summary>Сколько окон претендует на кнопку в панели: видимые, без владельца и не служебные. Считается быстро, в отличие от чтения кнопок.</summary>
+    private static int CountAppWindows()
+    {
+        var count = 0;
+        EnumWindows(
+            (window, _) =>
+            {
+                if (IsWindowVisible(window) && GetWindow(window, OwnerRelation) == IntPtr.Zero && (GetWindowLong(window, ExtendedStyle) & ToolWindowStyle) == 0)
+                {
+                    count++;
+                }
+
+                return true;
+            },
+            IntPtr.Zero);
+        return count;
     }
 
     private static string GetClass(IntPtr window)
@@ -180,6 +221,12 @@ public sealed class Taskbar
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetAncestor(IntPtr window, uint flags);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetWindow(IntPtr window, uint relation);
+
+    [DllImport("user32.dll")]
+    private static extern int GetWindowLong(IntPtr window, int index);
 
     [DllImport("user32.dll")]
     private static extern bool EnumWindows(EnumWindowsCallback callback, IntPtr parameter);
@@ -243,7 +290,8 @@ public sealed class Taskbar
 
     private async void ReadButtons()
     {
-        if (this.isReadingButtons || DateTime.UtcNow - this.buttonsReadAt < ButtonsPeriod)
+        var period = this.sameReads >= CalmReads ? CalmButtonsPeriod : ButtonsPeriod;
+        if (this.isReadingButtons || DateTime.UtcNow - this.buttonsReadAt < period)
         {
             return;
         }
@@ -252,11 +300,21 @@ public sealed class Taskbar
         var (taskbar, maxLength, isVertical) = (this.Handle, (this.Along(this.Bounds).End - this.Along(this.Bounds).Start) / 2, this.IsVertical);
         try
         {
-            this.buttons = await Task.Run(() => FindButtons(taskbar, maxLength, isVertical));
+            var read = await Task.Run(() => FindButtons(taskbar, maxLength, isVertical));
+            this.sameReads = this.buttons != null && read.SequenceEqual(this.buttons) ? this.sameReads + 1 : 0;
+            this.buttons = read;
+            this.failedReads = 0;
         }
-        catch (Exception)
+        catch (Exception e)
         {
             // Панель задач перезапускается — остаёмся с прежними данными до следующего чтения.
+            Log.Write("taskbar buttons", e);
+
+            // Кнопки не читаются совсем — встаём у значков без них, иначе плашки не было бы вовсе.
+            if (++this.failedReads >= MaxFailedReads)
+            {
+                this.buttons ??= [];
+            }
         }
 
         this.buttonsReadAt = DateTime.UtcNow;

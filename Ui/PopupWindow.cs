@@ -11,11 +11,16 @@ using static TaskbarClockWidget.Ui.UiText;
 
 namespace TaskbarClockWidget.Ui;
 
-/// <summary>Окно с событиями у панели задач. Закрывается по клику мимо и по Esc.</summary>
+/// <summary>
+/// Окно с событиями у панели задач. Закрывается по клику мимо и по Esc.
+/// События считаются в фоне: поток окна делит очередь ввода с панелью задач, и его нельзя занимать.
+/// </summary>
 public abstract class PopupWindow : Window
 {
     private readonly PopupAnchor anchor;
     private bool isClosing;
+    private bool isClosed;
+    private int loadNumber;
 
     protected PopupWindow(ICalendarMonitor calendars, ThemePalette palette, PopupAnchor anchor)
     {
@@ -33,7 +38,7 @@ public abstract class PopupWindow : Window
         this.FontFamily = new FontFamily("Segoe UI");
         this.FontSize = 14;
         this.UseLayoutRounding = true;
-        this.Resources.MergedDictionaries.Add(new() { Source = new("/Ui/PopupStyles.xaml", UriKind.Relative) });
+        this.Resources.MergedDictionaries.Add(new() { Source = new("/TaskbarClockWidget;component/Ui/PopupStyles.xaml", UriKind.Relative) });
         palette.AttachTo(this.Resources);
 
         this.SizeChanged += (_, _) => this.Place();
@@ -47,10 +52,32 @@ public abstract class PopupWindow : Window
         this.Calendars.Changed += this.Reload;
     }
 
+    /// <summary>Окно показано или вот-вот появится: события для него ещё считаются.</summary>
+    public bool IsOpen => !this.isClosed;
+
     protected ICalendarMonitor Calendars { get; }
 
-    /// <summary>События обновились: показать заново.</summary>
-    protected abstract void Reload();
+    /// <summary>Показать окно, когда события посчитаны: пустое окно не мелькает.</summary>
+    public async void Open()
+    {
+        await this.ReloadAsync();
+        if (!this.isClosed)
+        {
+            this.Show();
+
+            // Без активности окно не узнало бы о клике мимо и не закрылось.
+            this.Activate();
+        }
+    }
+
+    /// <summary>Посчитать события и показать их: при открытии и когда календари обновились.</summary>
+    protected abstract Task ReloadAsync();
+
+    /// <summary>Начать запрос событий. Пока он считается, может начаться следующий — см. <see cref="IsCurrent"/>.</summary>
+    protected int BeginLoad() => ++this.loadNumber;
+
+    /// <summary>false — после этого запроса начат новый или окно закрыли: его результат показывать нельзя.</summary>
+    protected bool IsCurrent(int load) => load == this.loadNumber && !this.isClosed;
 
     protected override void OnClosing(CancelEventArgs e)
     {
@@ -60,6 +87,7 @@ public abstract class PopupWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        this.isClosed = true;
         this.Calendars.Changed -= this.Reload;
         base.OnClosed(e);
     }
@@ -166,6 +194,8 @@ public abstract class PopupWindow : Window
 
         return row;
     }
+
+    private async void Reload() => await this.ReloadAsync();
 
     private void Place()
     {

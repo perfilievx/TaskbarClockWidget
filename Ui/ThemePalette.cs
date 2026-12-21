@@ -28,7 +28,7 @@ public sealed class ThemePalette
 
     private readonly Settings settings;
     private readonly ResourceDictionary colors = [];
-    private readonly ResourceDictionary styles = new() { Source = new("/Ui/PlateStyles.xaml", UriKind.Relative) };
+    private readonly ResourceDictionary styles = new() { Source = new("/TaskbarClockWidget;component/Ui/PlateStyles.xaml", UriKind.Relative) };
     private bool? applied;
 
     public ThemePalette(Settings settings)

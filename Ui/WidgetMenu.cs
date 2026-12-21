@@ -39,7 +39,7 @@ public sealed class WidgetMenu(Settings settings, IDeviceMonitor devices, ICalen
         palette.AttachTo(this.menu.Resources);
         this.menu.Items.Add(Item("Обновить устройства", async () => await devices.RefreshAsync(), isEnabled: showDevices));
         this.menu.Items.Add(new Separator());
-        this.menu.Items.Add(Submenu("Часы", [.. settings.Zones.Select(this.ZoneItem), new Separator(), Item("Добавить…", this.AddZone)]));
+        this.menu.Items.Add(Submenu("Часы", this.ZoneItems()));
         this.menu.Items.Add(Submenu("Календари", this.CalendarItems()));
         this.menu.Items.Add(Submenu("Устройства", deviceItems, showDevices));
         this.menu.Items.Add(Item("Показывать заряд устройств", this.ToggleDevices, showDevices));
@@ -85,7 +85,19 @@ public sealed class WidgetMenu(Settings settings, IDeviceMonitor devices, ICalen
 
     private MenuItem ThemeItem(string title, Theme theme) => Item(title, () => this.Change(() => settings.Theme = theme), settings.Theme == theme);
 
-    private MenuItem ZoneItem(Zone zone) => Item(zone.Name, () => this.Change(() => zone.IsShown = !zone.IsShown), zone.IsShown);
+    /// <summary>Галочка у пояса только прячет часы; совсем убрать пояс из списка — в «Удалить».</summary>
+    private List<Control> ZoneItems()
+    {
+        var items = new List<Control>(settings.Zones.Select(zone => Item(zone.Name, () => this.Change(() => zone.IsShown = !zone.IsShown), zone.IsShown)));
+        if (items.Count > 0)
+        {
+            items.Add(new Separator());
+            items.Add(Submenu("Удалить", settings.Zones.Select(zone => Item(zone.Name, () => this.Change(() => settings.Zones.Remove(zone))))));
+        }
+
+        items.Add(Item("Добавить…", this.AddZone));
+        return items;
+    }
 
     private List<Control> CalendarItems()
     {

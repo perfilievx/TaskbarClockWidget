@@ -30,18 +30,18 @@ public partial class CalendarWindow : PopupWindow
         this.today = today;
         this.selected = today;
         this.zone = zone;
+        this.month = new(today.Year, today.Month, 1);
 
-        this.PreviousButton.MouseLeftButtonUp += (_, _) => this.ShowMonth(this.month.AddMonths(-1));
-        this.NextButton.MouseLeftButtonUp += (_, _) => this.ShowMonth(this.month.AddMonths(1));
-        this.ReturnLink.MouseLeftButtonUp += (_, _) =>
+        this.PreviousButton.MouseLeftButtonUp += async (_, _) => await this.ShowMonthAsync(this.month.AddMonths(-1));
+        this.NextButton.MouseLeftButtonUp += async (_, _) => await this.ShowMonthAsync(this.month.AddMonths(1));
+        this.ReturnLink.MouseLeftButtonUp += async (_, _) =>
         {
             this.selected = today;
-            this.ShowMonth(today);
+            await this.ShowMonthAsync(today);
         };
-        this.ShowMonth(today);
     }
 
-    protected override void Reload() => this.ShowMonth(this.month);
+    protected override Task ReloadAsync() => this.ShowMonthAsync(this.month);
 
     private static Border Cell(string text, string brush, double height, double size)
     {
@@ -52,19 +52,26 @@ public partial class CalendarWindow : PopupWindow
 
     private static bool IsWeekend(DateTime day) => day.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday;
 
-    private void ShowMonth(DateTime day)
+    private async Task ShowMonthAsync(DateTime day)
     {
+        // Месяц меняем сразу, не дожидаясь событий: быстрые клики по стрелке листают от него.
         this.month = new(day.Year, day.Month, 1);
-        this.monday = this.month.AddDays(-(((int)this.month.DayOfWeek + 6) % 7));
-        var end = this.monday.AddDays(WeekCount * 7);
+        var first = this.month.AddDays(-(((int)this.month.DayOfWeek + 6) % 7));
+        var (end, chosen, load) = (first.AddDays(WeekCount * 7), this.selected, this.BeginLoad());
+        var loaded = await this.Calendars.GetEntriesAsync(first, end, this.zone);
 
         // Выбранный день может остаться в другом месяце: его события тоже нужны.
-        this.entries = this.Calendars.GetEntries(this.monday, end, this.zone);
-        if (this.selected < this.monday || this.selected >= end)
+        if (chosen < first || chosen >= end)
         {
-            this.entries.AddRange(this.Calendars.GetEntries(this.selected, this.selected.AddDays(1), this.zone));
+            loaded.AddRange(await this.Calendars.GetEntriesAsync(chosen, chosen.AddDays(1), this.zone));
         }
 
+        if (!this.IsCurrent(load))
+        {
+            return;
+        }
+
+        (this.monday, this.entries) = (first, loaded);
         this.Redraw();
     }
 

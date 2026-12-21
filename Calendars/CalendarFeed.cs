@@ -9,6 +9,7 @@ namespace TaskbarClockWidget.Calendars;
 public sealed partial class CalendarFeed
 {
     private readonly Calendar calendar;
+    private readonly Dictionary<CalendarEvent, Uri?> videoLinks = new(ReferenceEqualityComparer.Instance);
 
     private CalendarFeed(Calendar calendar) => this.calendar = calendar;
 
@@ -17,7 +18,7 @@ public sealed partial class CalendarFeed
     /// <exception cref="FormatException">Это не календарь.</exception>
     public static CalendarFeed Parse(string text)
     {
-        if (!text.TrimStart('﻿', ' ', '\r', '\n').StartsWith("BEGIN:VCALENDAR", StringComparison.OrdinalIgnoreCase))
+        if (!text.TrimStart('\uFEFF', ' ', '\r', '\n').StartsWith("BEGIN:VCALENDAR", StringComparison.OrdinalIgnoreCase))
         {
             throw new FormatException("Not an iCal file");
         }
@@ -43,13 +44,18 @@ public sealed partial class CalendarFeed
         // Запас в сутки с обеих сторон: границы дня в разных поясах не совпадают.
         var start = new CalDateTime(DateTime.SpecifyKind(from.AddDays(-1), DateTimeKind.Utc));
         var end = DateTime.SpecifyKind(to.AddDays(1), DateTimeKind.Utc);
-        return this.calendar.GetOccurrences<CalendarEvent>(start)
-            .TakeWhile(occurrence => occurrence.Period.StartTime.AsUtc < end)
-            .Where(occurrence => !IsCancelled((CalendarEvent)occurrence.Source))
-            .Select(occurrence => ToEntry(occurrence, zone))
-            .Where(entry => entry.Start < to && (entry.End > from || entry.Start >= from))
-            .OrderBy(entry => !entry.IsAllDay).ThenBy(entry => entry.Start).ThenBy(entry => entry.Title)
-            .ToList();
+
+        // События считают в фоновых потоках, а библиотека на одновременный расчёт одного календаря не рассчитана.
+        lock (this.calendar)
+        {
+            return this.calendar.GetOccurrences<CalendarEvent>(start)
+                .TakeWhile(occurrence => occurrence.Period.StartTime.AsUtc < end)
+                .Where(occurrence => !IsCancelled((CalendarEvent)occurrence.Source))
+                .Select(occurrence => this.ToEntry(occurrence, zone))
+                .Where(entry => entry.Start < to && (entry.End > from || entry.Start >= from))
+                .OrderBy(entry => !entry.IsAllDay).ThenBy(entry => entry.Start).ThenBy(entry => entry.Title)
+                .ToList();
+        }
     }
 
     /// <summary>Убирает незнакомые часовые пояса: время таких событий показываем как написано, иначе не открылся бы весь календарь.</summary>
@@ -74,13 +80,20 @@ public sealed partial class CalendarFeed
 
     private static bool IsCancelled(CalendarEvent item) => string.Equals(item.Status, EventStatus.Cancelled, StringComparison.OrdinalIgnoreCase);
 
-    private static CalendarEntry ToEntry(Occurrence occurrence, TimeZoneInfo zone)
+    private CalendarEntry ToEntry(Occurrence occurrence, TimeZoneInfo zone)
     {
         var item = (CalendarEvent)occurrence.Source;
         var start = occurrence.Period.StartTime;
         var end = occurrence.Period.EffectiveEndTime ?? start;
         var title = string.IsNullOrWhiteSpace(item.Summary) ? "(без названия)" : item.Summary.Trim();
-        return new(title, ToZone(start, zone), ToZone(end, zone), !start.HasTime, FindVideoLink(item));
+
+        // У повторяющегося события много вхождений, а ссылка одна: ищем её один раз.
+        if (!this.videoLinks.TryGetValue(item, out var link))
+        {
+            this.videoLinks[item] = link = FindVideoLink(item);
+        }
+
+        return new(title, ToZone(start, zone), ToZone(end, zone), !start.HasTime, link);
     }
 
     /// <summary>Дата без времени и время без пояса от пояса не зависят.</summary>
@@ -92,6 +105,9 @@ public sealed partial class CalendarFeed
     {
         string?[] sources = [item.Properties.Get<string>("X-GOOGLE-CONFERENCE"), item.Location, item.Url?.ToString(), item.Description, .. item.Properties.Where(property => property.Name.StartsWith("X-", StringComparison.OrdinalIgnoreCase)).Select(property => property.Value?.ToString())];
         var link = sources.Select(text => VideoLink().Match(text ?? "")).FirstOrDefault(match => match.Success)?.Value;
+
+        // Ссылка посреди текста: точка или скобка после неё — уже не её часть.
+        link = link?.TrimEnd('.', ',', ';', ':', '!', '?', ')', ']', '}');
         return Uri.TryCreate(link?.Replace("&amp;", "&"), UriKind.Absolute, out var uri) ? uri : null;
     }
 

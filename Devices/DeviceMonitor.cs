@@ -5,8 +5,11 @@ namespace TaskbarClockWidget.Devices;
 /// <inheritdoc/>
 public sealed class DeviceMonitor(IDeviceSource bluetooth, IDeviceSource receiver, IAudioConnector connector, Settings settings) : IDeviceMonitor
 {
-    private static readonly TimeSpan BluetoothPeriod = TimeSpan.FromSeconds(10);
-    private static readonly TimeSpan ReceiverPeriod = TimeSpan.FromMinutes(1);
+    /// <summary>Заряд меняется медленно, а чтение Bluetooth заметно нагружает процессор. Клик по плашке читает сразу.</summary>
+    private static readonly TimeSpan BluetoothPeriod = TimeSpan.FromSeconds(30);
+
+    /// <summary>Чтение приёмника самое дорогое из опросов, а спящее устройство и так показывается с последним зарядом.</summary>
+    private static readonly TimeSpan ReceiverPeriod = TimeSpan.FromMinutes(3);
 
     /// <summary>Чтение занимает доли секунды, за это время надпись не успеть прочитать.</summary>
     private static readonly TimeSpan MessageTime = TimeSpan.FromSeconds(3);
@@ -16,6 +19,7 @@ public sealed class DeviceMonitor(IDeviceSource bluetooth, IDeviceSource receive
     private List<Device> receiverDevices = [];
     private DateTime receiverReadAt;
     private bool isRefreshing;
+    private Func<List<Device>>? queuedConnect;
 
     /// <inheritdoc/>
     public event Action? Changed;
@@ -65,7 +69,18 @@ public sealed class DeviceMonitor(IDeviceSource bluetooth, IDeviceSource receive
         ? [] : this.bluetoothDevices.FindAll(device => device.IsAudio && settings.GetMode(device.Id) == DeviceMode.Always));
 
     /// <inheritdoc/>
-    public Task ConnectAsync(Device target) => this.RefreshAsync(() => this.bluetoothDevices.FindAll(device => device.Id == target.Id && device.IsAudio && !device.IsConnected));
+    public Task ConnectAsync(Device target)
+    {
+        List<Device> GetTarget() => this.bluetoothDevices.FindAll(device => device.Id == target.Id && device.IsAudio && !device.IsConnected);
+        if (this.isRefreshing)
+        {
+            // Просьбу подключить не теряем: выполним её, когда закончится идущее обновление.
+            this.queuedConnect = GetTarget;
+            return Task.CompletedTask;
+        }
+
+        return this.RefreshAsync(GetTarget);
+    }
 
     private async Task RefreshAsync(Func<List<Device>> getTargets)
     {
@@ -77,27 +92,38 @@ public sealed class DeviceMonitor(IDeviceSource bluetooth, IDeviceSource receive
         this.isRefreshing = true;
         try
         {
-            var messageTime = Task.Delay(MessageTime);
-            this.SetMessage(this.Shown.Any() ? "Обновляю…" : "Поиск беспроводных устройств…");
-            await this.ReadAsync(true);
-            var targets = getTargets();
-            if (targets.Count == 0)
+            for (var next = getTargets; next != null; next = this.TakeQueuedConnect())
             {
-                await messageTime;
-            }
+                var messageTime = Task.Delay(MessageTime);
+                this.SetMessage(this.Shown.Any() ? "Обновляю…" : "Поиск беспроводных устройств…");
+                await this.ReadAsync(true);
+                var targets = next();
+                if (targets.Count == 0)
+                {
+                    await messageTime;
+                }
 
-            var error = await this.ConnectAsync(targets);
-            if (error != null)
-            {
-                this.SetMessage(error);
-                await Task.Delay(TimeSpan.FromSeconds(5));
+                var error = await this.ConnectAsync(targets);
+                if (error != null)
+                {
+                    this.SetMessage(error);
+                    await Task.Delay(TimeSpan.FromSeconds(5));
+                }
             }
         }
         finally
         {
             this.isRefreshing = false;
+            this.queuedConnect = null;
             this.SetMessage(null);
         }
+    }
+
+    private Func<List<Device>>? TakeQueuedConnect()
+    {
+        var queued = this.queuedConnect;
+        this.queuedConnect = null;
+        return queued;
     }
 
     private static async Task<List<Device>> ReadSafelyAsync(IDeviceSource source, List<Device> previous)
@@ -106,9 +132,10 @@ public sealed class DeviceMonitor(IDeviceSource bluetooth, IDeviceSource receive
         {
             return await Task.Run(source.ReadAsync);
         }
-        catch (Exception)
+        catch (Exception e)
         {
             // Bluetooth выключен или приёмник вынули во время чтения — следующий опрос прочитает заново.
+            Log.Write($"device source {source.GetType().Name}", e);
             return [.. previous.Select(device => device with { IsConnected = false })];
         }
     }
@@ -124,7 +151,7 @@ public sealed class DeviceMonitor(IDeviceSource bluetooth, IDeviceSource receive
         var sent = await Task.Run(() => targets.FindAll(this.TryConnect));
         if (sent.Count == 0)
         {
-            Process.Start(new ProcessStartInfo("ms-settings:bluetooth") { UseShellExecute = true })?.Dispose();
+            await Task.Run(() => Process.Start(new ProcessStartInfo("ms-settings:bluetooth") { UseShellExecute = true })?.Dispose());
             return "Подключите в окне Windows";
         }
 
@@ -147,8 +174,9 @@ public sealed class DeviceMonitor(IDeviceSource bluetooth, IDeviceSource receive
         {
             return connector.TryConnect(device);
         }
-        catch (Exception)
+        catch (Exception e)
         {
+            Log.Write($"connect {device.Kind}", e);
             return false;
         }
     }
@@ -170,8 +198,28 @@ public sealed class DeviceMonitor(IDeviceSource bluetooth, IDeviceSource receive
             this.gate.Release();
         }
 
+        this.MoveModes();
         this.HasRead = true;
         this.Changed?.Invoke();
+    }
+
+    /// <summary>У устройства сменился номер — режим показа, выбранный под старым номером, переносим на новый.</summary>
+    private void MoveModes()
+    {
+        var isMoved = false;
+        foreach (var device in this.Devices)
+        {
+            if (device.OldId != null && settings.DeviceModes.Remove(device.OldId, out var mode))
+            {
+                settings.DeviceModes.TryAdd(device.Id, mode);
+                isMoved = true;
+            }
+        }
+
+        if (isMoved)
+        {
+            settings.Save();
+        }
     }
 
     private void SetMessage(string? message)
