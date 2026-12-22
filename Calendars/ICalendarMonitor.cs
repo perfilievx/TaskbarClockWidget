@@ -12,6 +12,9 @@ public interface ICalendarMonitor
     /// <summary>Когда загружен самый старый из календарей; null — есть незагруженный.</summary>
     DateTime? LoadedAt { get; }
 
+    /// <summary>Загружены ли показанные календари.</summary>
+    CalendarStatus Status { get; }
+
     /// <summary>Обновлять календари по расписанию, пока работает программа.</summary>
     Task RunAsync();
 

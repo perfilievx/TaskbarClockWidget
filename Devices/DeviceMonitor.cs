@@ -11,6 +11,8 @@ public sealed class DeviceMonitor(IDeviceSource bluetooth, IDeviceSource receive
     /// <summary>Чтение приёмника самое дорогое из опросов, а спящее устройство и так показывается с последним зарядом.</summary>
     private static readonly TimeSpan ReceiverPeriod = TimeSpan.FromMinutes(3);
 
+    private const string SearchMessage = "Поиск беспроводных устройств…";
+
     /// <summary>Чтение занимает доли секунды, за это время надпись не успеть прочитать.</summary>
     private static readonly TimeSpan MessageTime = TimeSpan.FromSeconds(3);
 
@@ -52,7 +54,19 @@ public sealed class DeviceMonitor(IDeviceSource bluetooth, IDeviceSource receive
             {
                 if (settings.ShowDevices)
                 {
+                    // Первое чтение занимает секунды: без надписи казалось бы, что плашка пропала.
+                    if (!this.HasRead && !this.isRefreshing)
+                    {
+                        this.SetMessage(SearchMessage);
+                    }
+
                     await this.ReadAsync(DateTime.UtcNow - this.receiverReadAt >= ReceiverPeriod);
+
+                    // Надпись идущего обновления по клику не трогаем: оно уберёт её само.
+                    if (this.Message != null && !this.isRefreshing)
+                    {
+                        this.SetMessage(null);
+                    }
                 }
             }
             catch (Exception e)
@@ -95,7 +109,7 @@ public sealed class DeviceMonitor(IDeviceSource bluetooth, IDeviceSource receive
             for (var next = getTargets; next != null; next = this.TakeQueuedConnect())
             {
                 var messageTime = Task.Delay(MessageTime);
-                this.SetMessage(this.Shown.Any() ? "Обновляю…" : "Поиск беспроводных устройств…");
+                this.SetMessage(this.Shown.Any() ? "Обновляю…" : SearchMessage);
                 await this.ReadAsync(true);
                 var targets = next();
                 if (targets.Count == 0)

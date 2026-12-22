@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Shapes;
 using System.Windows.Threading;
 using TaskbarClockWidget.Calendars;
 using TaskbarClockWidget.Devices;
@@ -170,10 +171,15 @@ public partial class WidgetWindow : Window
             ? "У подключённых устройств неизвестен заряд или выключен показ в меню"
             : "Беспроводные устройства не обнаружены";
         var next = this.settings.ShowNextEvent ? this.calendars.GetNextEvent(DateTime.Now) : null;
+        CalendarStatus? waiting = next == null && this.settings.ShowNextEvent && this.calendars.HasShown && this.calendars.Status != CalendarStatus.Ready
+            ? this.calendars.Status : null;
+        var problems = waiting == CalendarStatus.Failed ? string.Join(Environment.NewLine, this.calendars.GetProblems()) : null;
         var key = string.Join("|", [
             this.monitor.Message,
             emptyText,
             next?.ToString(),
+            waiting?.ToString(),
+            problems,
             .. devices.Select(device => device.ToString()),
             .. clocks.Select(clock => $"{clock.Name}:{clock.Time:yyyy-MM-dd HH:mm}")]);
         if (key == this.rendered)
@@ -203,6 +209,10 @@ public partial class WidgetWindow : Window
         this.DevicePlate.Visibility = this.DeviceItems.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
         this.ShowNextEvent(next);
+        if (waiting != null)
+        {
+            this.ShowWaiting(problems);
+        }
 
         // Один и тот же день недели у нескольких поясов пишем один раз, в конце. В узкой плашке — под каждым временем.
         var isSameDay = !this.isVertical && clocks.Count > 1 && clocks.TrueForAll(clock => clock.Time.Date == clocks[0].Time.Date);
@@ -226,7 +236,7 @@ public partial class WidgetWindow : Window
         }
 
         // Совсем без плашек было бы некуда нажать, чтобы открыть меню и включить их обратно.
-        if (clocks.Count == 0 && this.DeviceItems.Children.Count == 0 && next == null)
+        if (clocks.Count == 0 && this.DeviceItems.Children.Count == 0 && next == null && waiting == null)
         {
             var item = this.AddItem(this.ClockItems, $"Плашки выключены или им нечего показать{Environment.NewLine}Клик — меню, где их можно включить", PlateIcons.Clock());
             item.MouseLeftButtonUp += (_, _) => this.OpenMenu();
@@ -252,8 +262,10 @@ public partial class WidgetWindow : Window
         this.EventLeft.Text = next.Brief;
         this.EventLeft.SetResourceReference(TextBlock.ForegroundProperty, next.IsSoon ? "Soon" : "Dim");
         this.EventTitle.Text = next.Entry.Title.ReplaceLineEndings(" ");
+        this.EventTitle.SetResourceReference(TextBlock.ForegroundProperty, "Text");
         this.EventOthers.Text = next.OtherCount == 0 ? "" : $" и ещё {next.OtherCount}";
         this.EventTime.Text = next.When;
+        this.EventTime.Visibility = Visibility.Visible;
         this.EventTime.FontWeight = next.IsSoon ? FontWeights.SemiBold : FontWeights.Normal;
         this.EventTime.SetResourceReference(TextBlock.ForegroundProperty, next.IsSoon ? "Soon" : "Dim");
         foreach (var button in new[] { this.VideoButton, this.NarrowVideoButton })
@@ -261,6 +273,30 @@ public partial class WidgetWindow : Window
             button.Visibility = next.Entry.VideoLink == null ? Visibility.Collapsed : Visibility.Visible;
             button.ToolTip = $"Открыть встречу на {next.Entry.VideoLink?.Host}";
         }
+    }
+
+    /// <summary>Календари ещё ни разу не загрузились: место встречи занимает заглушка.</summary>
+    /// <param name="problems">Почему не загрузились; null — загрузка идёт.</param>
+    private void ShowWaiting(string? problems)
+    {
+        var isFailed = problems != null;
+        var title = isFailed ? "Нет связи с календарём" : "Загрузка календарей…";
+        var bar = isFailed ? "Weekend" : "Dim";
+        this.EventPlate.Visibility = Visibility.Visible;
+        this.EventPlate.SetResourceReference(Border.BackgroundProperty, "Plate");
+        this.EventPlate.SetResourceReference(Border.BorderBrushProperty, "Edge");
+        this.EventPlate.ToolTip = isFailed ? $"{title}, повторю через минуту{Environment.NewLine}{problems}" : title;
+        this.EventColor.SetResourceReference(Shape.FillProperty, bar);
+        this.EventBar.SetResourceReference(Shape.FillProperty, bar);
+        this.EventTitle.Text = title;
+        this.EventTitle.SetResourceReference(TextBlock.ForegroundProperty, isFailed ? "Text" : "Dim");
+        this.EventTime.Text = "повторю через минуту";
+        this.EventTime.Visibility = isFailed ? Visibility.Visible : Visibility.Collapsed;
+        this.EventTime.FontWeight = FontWeights.Normal;
+        this.EventTime.SetResourceReference(TextBlock.ForegroundProperty, "Dim");
+        this.EventStart.Text = "···";
+        this.EventOthers.Text = this.EventLeft.Text = "";
+        this.VideoButton.Visibility = this.NarrowVideoButton.Visibility = Visibility.Collapsed;
     }
 
     /// <summary>Ячейка плашки: части в строку, а на панели сбоку — столбиком.</summary>

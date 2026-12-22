@@ -140,6 +140,38 @@ public class CalendarMonitorTests
         Assert.That(monitor.GetNextEvent(DateTime.Now), Is.Null);
     }
 
+    [Test]
+    public async Task Status_OneOfTwoCalendarsStillLoading_IsLoadingUntilEventsAreReady()
+    {
+        var home = new TaskCompletionSource<string>();
+        var monitor = new CalendarMonitor(NewSettings(WorkLink, HomeLink), link => link == WorkLink ? Task.FromResult(Soon("Sync")) : home.Task);
+
+        var before = monitor.Status;
+        var loading = monitor.RefreshAsync();
+        var during = monitor.Status;
+        home.SetResult(Soon("Gym"));
+        await loading;
+
+        Assert.That((before, during, monitor.Status), Is.EqualTo((CalendarStatus.Loading, CalendarStatus.Loading, CalendarStatus.Ready)));
+    }
+
+    [Test]
+    public async Task Status_NothingLoaded_IsFailedUntilFirstSuccess()
+    {
+        var isOffline = true;
+        var monitor = new CalendarMonitor(NewSettings(WorkLink), _ => isOffline ? throw new HttpRequestException("offline") : Task.FromResult(Soon("Sync")));
+
+        await monitor.RefreshAsync();
+        var offline = monitor.Status;
+        isOffline = false;
+        await monitor.RefreshAsync();
+        var online = monitor.Status;
+        isOffline = true;
+        await monitor.RefreshAsync();
+
+        Assert.That((offline, online, monitor.Status), Is.EqualTo((CalendarStatus.Failed, CalendarStatus.Ready, CalendarStatus.Ready)));
+    }
+
     /// <summary>Календарь с одним событием через полчаса.</summary>
     private static string Soon(string title)
     {

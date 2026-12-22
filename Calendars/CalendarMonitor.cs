@@ -16,6 +16,7 @@ public sealed class CalendarMonitor(Settings settings, Func<Uri, Task<string>> d
 
     private readonly ConcurrentDictionary<CalendarSource, State> states = [];
     private List<(CalendarSource Source, CalendarEntry Entry)> nearest = [];
+    private HashSet<CalendarSource> nearestSources = [];
     private (DateTime Day, string Zone, TimeSpan Offset)? nearestKey;
     private int nearestNumber;
     private Task? refreshing;
@@ -29,6 +30,20 @@ public sealed class CalendarMonitor(Settings settings, Func<Uri, Task<string>> d
 
     /// <inheritdoc/>
     public DateTime? LoadedAt => settings.Calendars.Select(source => this.states.GetValueOrDefault(source)?.LoadedAt).OrderBy(time => time ?? DateTime.MinValue).FirstOrDefault();
+
+    /// <inheritdoc/>
+    public CalendarStatus Status
+    {
+        get
+        {
+            var shown = settings.Calendars.Where(source => source.IsShown).Select(source => this.states.GetValueOrDefault(source)).ToList();
+
+            // Загруженного мало: пока ближайшее событие не посчитано, плашке показать нечего.
+            return settings.Calendars.Exists(source => source.IsShown && this.nearestSources.Contains(source)) ? CalendarStatus.Ready
+                : shown.Count > 0 && shown.TrueForAll(state => state?.Error != null) ? CalendarStatus.Failed
+                : CalendarStatus.Loading;
+        }
+    }
 
     /// <summary>Скачать календарь по ссылке: настоящая загрузка для конструктора.</summary>
     public static Task<string> DownloadAsync(Uri link) => Client.GetStringAsync(link);
@@ -168,6 +183,7 @@ public sealed class CalendarMonitor(Settings settings, Func<Uri, Task<string>> d
         if (number == this.nearestNumber)
         {
             this.nearest = entries;
+            this.nearestSources = [.. feeds.Select(item => item.Source)];
         }
     }
 

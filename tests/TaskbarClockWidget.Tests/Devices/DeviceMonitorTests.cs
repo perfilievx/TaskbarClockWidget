@@ -77,6 +77,27 @@ public class DeviceMonitorTests
         });
     }
 
+    [Test]
+    public async Task RunAsync_FirstRead_ShowsSearchMessageUntilDevicesAreRead()
+    {
+        var monitor = new DeviceMonitor(new FakeSource([Keyboard]), new FakeSource([]), new FakeConnector(), NewSettings());
+        var messages = new List<string?>();
+        var done = new TaskCompletionSource();
+        monitor.Changed += () =>
+        {
+            messages.Add(monitor.Message);
+            if (monitor.HasRead && monitor.Message == null)
+            {
+                done.TrySetResult();
+            }
+        };
+
+        _ = monitor.RunAsync();
+        await done.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.That((messages[0], messages[^1]), Is.EqualTo(("Поиск беспроводных устройств…", (string?)null)));
+    }
+
     private static Settings NewSettings()
     {
         var settings = TaskbarClockWidget.Settings.Load(TestFolder.NewFile(".json"));
@@ -89,7 +110,13 @@ public class DeviceMonitorTests
     {
         var monitor = new DeviceMonitor(new FakeSource(bluetooth), new FakeSource(receiver), new FakeConnector(), settings);
         var read = new TaskCompletionSource();
-        monitor.Changed += () => read.TrySetResult();
+        monitor.Changed += () =>
+        {
+            if (monitor.HasRead)
+            {
+                read.TrySetResult();
+            }
+        };
         _ = monitor.RunAsync();
         await read.Task;
         return monitor;
