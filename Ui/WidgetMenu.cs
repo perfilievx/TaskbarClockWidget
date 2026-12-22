@@ -31,7 +31,14 @@ public sealed class WidgetMenu(Settings settings, IDeviceMonitor devices, ICalen
             TaskbarEdge.Right => PlacementMode.Left,
             _ => PlacementMode.Top,
         };
-        this.menu = new ContextMenu { PlacementTarget = target, Placement = placement };
+
+        // Меню стоит у панели, но напротив указателя мыши: плашек бывает много, и у их края оно оказалось бы далеко.
+        var (x, y) = NativeWindow.GetCursor();
+        var mouse = target.PointFromScreen(new Point(x, y));
+        var place = edge is TaskbarEdge.Left or TaskbarEdge.Right
+            ? new Rect(0, mouse.Y, target.RenderSize.Width, 1)
+            : new Rect(mouse.X, 0, 1, target.RenderSize.Height);
+        this.menu = new ContextMenu { PlacementTarget = target, Placement = placement, PlacementRectangle = place };
         palette.AttachTo(this.menu.Resources);
 
         this.menu.Items.Add(Section("Часы", () => settings.ShowClocks, show => this.Change(() => settings.ShowClocks = show), this.ZoneItems));
@@ -221,7 +228,9 @@ public sealed class WidgetMenu(Settings settings, IDeviceMonitor devices, ICalen
             Item("Показывать заряд устройств", () => this.ShowDevices(false), isChecked: true),
             Item("Обновить статус", async () => await devices.RefreshAsync()),
             new Separator(),
-            .. list.Count > 0 ? list : [Item("Сопряжённых устройств нет", () => { }, isEnabled: false)]];
+            .. list.Count > 0 ? list : [Item("Сопряжённых устройств нет", () => { }, isEnabled: false)],
+            new Separator(),
+            Item("Параметры Bluetooth", () => Browser.Open(new("ms-settings:bluetooth")))];
     }
 
     private MenuItem DeviceItem(Device device)

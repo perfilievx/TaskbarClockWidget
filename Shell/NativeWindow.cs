@@ -23,6 +23,9 @@ public static class NativeWindow
 
     public static void BringToFront(IntPtr window) => SetForegroundWindow(window);
 
+    /// <summary>Где сейчас указатель мыши. WPF помнит только последнее положение над своими окнами.</summary>
+    public static (int X, int Y) GetCursor() => GetCursorPos(out var point) ? (point.X, point.Y) : default;
+
     [DllImport("user32.dll")]
     private static extern int GetWindowLong(IntPtr window, int index);
 
@@ -37,4 +40,14 @@ public static class NativeWindow
 
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr window);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out PixelPoint point);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PixelPoint
+    {
+        public int X;
+        public int Y;
+    }
 }
