@@ -163,7 +163,7 @@ public partial class WidgetWindow : Window
     private void Render()
     {
         var devices = this.monitor.Shown.ToList();
-        var clocks = this.settings.Zones.Where(zone => zone.IsShown)
+        var clocks = this.settings.Zones.Where(zone => this.settings.ShowClocks && zone.IsShown)
             .Select(zone => (zone.Name, zone.Id, Time: TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow, zone.Id))).ToList();
         var isEmpty = this.settings.ShowDevices && this.monitor.HasRead && this.monitor.Message == null && devices.Count == 0;
         var emptyText = !isEmpty ? null : this.monitor.Devices.Any(device => device.IsConnected)
@@ -225,11 +225,11 @@ public partial class WidgetWindow : Window
             this.AddClockItem(clocks[0].Id, time, time.ToString("dddd, d MMMM", Russian), Text(time.ToString("ddd", Russian)));
         }
 
-        // Совсем без плашек было бы некуда нажать, чтобы открыть меню.
+        // Совсем без плашек было бы некуда нажать, чтобы открыть меню и включить их обратно.
         if (clocks.Count == 0 && this.DeviceItems.Children.Count == 0 && next == null)
         {
-            var item = this.AddItem(this.ClockItems, $"Часы выключены{Environment.NewLine}Клик — календарь, правый клик — меню", PlateIcons.Clock());
-            item.MouseLeftButtonUp += (_, _) => this.ToggleCalendar(item, DateTime.Today, TimeZoneInfo.Local);
+            var item = this.AddItem(this.ClockItems, $"Плашки выключены или им нечего показать{Environment.NewLine}Клик — меню, где их можно включить", PlateIcons.Clock());
+            item.MouseLeftButtonUp += (_, _) => this.OpenMenu();
         }
 
         this.ClockPlate.Visibility = this.ClockItems.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -361,7 +361,8 @@ public partial class WidgetWindow : Window
 
     private void Place()
     {
-        if (this.owner == IntPtr.Zero || this.menu.IsOpen)
+        // Переставляем и при открытом меню: из него включают и выключают плашки, и окно меняет размер.
+        if (this.owner == IntPtr.Zero)
         {
             return;
         }

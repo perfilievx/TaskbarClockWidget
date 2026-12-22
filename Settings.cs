@@ -30,6 +30,9 @@ public sealed class Settings
 
     public List<CalendarSource> Calendars { get; init => field = value ?? []; } = [];
 
+    /// <summary>Показывать плашку часов. Выключенные часы остаются в списке поясов.</summary>
+    public bool ShowClocks { get; set; } = true;
+
     /// <summary>Показывать плашку предстоящего события.</summary>
     public bool ShowNextEvent { get; set; } = true;
 

@@ -7,7 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <!-- Номер попадает в свойства exe. Перед релизом меняется вместе с тегом на GitHub. -->
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <StartupObject>TaskbarClockWidget.Program</StartupObject>
     <SelfContained>true</SelfContained>

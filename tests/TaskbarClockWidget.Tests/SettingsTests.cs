@@ -15,6 +15,7 @@ public class SettingsTests
         {
             Assert.That(settings.Zones.Select(zone => zone.Id), Is.EqualTo(new[] { TimeZoneInfo.Local.Id }));
             Assert.That(settings.Calendars, Is.Empty);
+            Assert.That(settings.ShowClocks, Is.True);
             Assert.That(settings.ShowNextEvent, Is.True);
             Assert.That(settings.ShowDevices, Is.False);
         });
@@ -27,6 +28,7 @@ public class SettingsTests
         var settings = Settings.Load(file);
         settings.Theme = Theme.Dark;
         settings.ShowDevices = true;
+        settings.ShowClocks = false;
         settings.Zones.Add(new() { Id = "UTC", Name = "Гринвич", IsShown = false });
         settings.Calendars.Add(new() { Name = "Work", Color = "#4285F4", EncryptedLink = "abc" });
         settings.DeviceModes["mouse"] = DeviceMode.Always;
@@ -38,6 +40,7 @@ public class SettingsTests
         {
             Assert.That(loaded.Theme, Is.EqualTo(Theme.Dark));
             Assert.That(loaded.ShowDevices, Is.True);
+            Assert.That(loaded.ShowClocks, Is.False);
             Assert.That(loaded.Zones.Select(zone => (zone.Id, zone.Name, zone.IsShown)), Does.Contain(("UTC", "Гринвич", false)));
             Assert.That(loaded.Calendars.Select(source => (source.Name, source.Color, source.EncryptedLink)), Is.EqualTo(new[] { ("Work", "#4285F4", "abc") }));
             Assert.That(loaded.GetMode("mouse"), Is.EqualTo(DeviceMode.Always));
